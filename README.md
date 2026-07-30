@@ -1,24 +1,5 @@
 # Loan Defalut Prediction — AI-Powered Risk-Based Loan Approval & Credit Limit Recommendation System
-
 An underwriting system, not a default classifier.
-
----
-
-## Table of contents
-
-1. [Overview](#1-overview)
-2. [Problem statement](#2-problem-statement)
-3. [Problem breakdown](#3-problem-breakdown)
-4. [Project architecture and structure](#4-project-architecture-and-structure)
-5. [How the project works](#5-how-the-project-works)
-6. [How to run the project](#6-how-to-run-the-project)
-7. [Training details and evaluation metrics](#7-training-details-and-evaluation-metrics)
-8. [Business insights](#8-business-insights)
-9. [Outputs](#9-outputs)
-10. [Future improvements](#10-future-improvements)
-11. [Troubleshooting](#11-troubleshooting)
-
----
 
 ## 1. Overview
 
