@@ -1,0 +1,29 @@
+# ---- core ----
+numpy
+pandas
+scipy
+pyyaml
+joblib
+
+# ---- modelling ----
+scikit-learn
+xgboost
+lightgbm
+imbalanced-learn
+optuna
+shap
+
+# ---- visualisation ----
+matplotlib
+seaborn
+plotly
+
+# ---- serving ----
+fastapi
+uvicorn[standard]
+pydantic
+streamlit
+
+# ---- testing ----
+pytest
+httpx

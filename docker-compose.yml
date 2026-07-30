@@ -1,0 +1,54 @@
+# Both services share one artifacts volume, so the dashboard and the API always
+# serve decisions from the same trained bundle. `trainer` runs once and exits.
+services:
+  trainer:
+    build:
+      context: .
+      args:
+        TRAIN_AT_BUILD: "0"
+    command: python -m src.pipeline
+    volumes:
+      - artifacts:/app/artifacts
+      - data:/app/data
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      args:
+        TRAIN_AT_BUILD: "0"
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --workers 2
+    ports:
+      - "8000:8000"
+    volumes:
+      - artifacts:/app/artifacts
+      - data:/app/data
+    depends_on:
+      trainer:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: .
+      args:
+        TRAIN_AT_BUILD: "0"
+    command: streamlit run dashboard/app.py --server.port 8501 --server.address 0.0.0.0
+    ports:
+      - "8501:8501"
+    volumes:
+      - artifacts:/app/artifacts
+      - data:/app/data
+    depends_on:
+      trainer:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  artifacts:
+  data:

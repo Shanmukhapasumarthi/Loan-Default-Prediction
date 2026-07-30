@@ -1,0 +1,133 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  # --------------------------------------------------------------------
+  test:
+    name: lint and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ruff
+
+      - name: lint
+        run: ruff check src api dashboard tests --select E9,F63,F7,F82
+
+      - name: unit tests
+        run: pytest tests/ -q --ignore=tests/test_api.py
+
+      # a small model so the API contract tests have something to serve
+      - name: train a smoke model
+        run: python -m src.pipeline --no-tune --rows 6000
+
+      - name: api tests
+        run: pytest tests/test_api.py -q
+
+      - name: guard model quality
+        run: |
+          python - <<'PY'
+          import json, sys
+          from pathlib import Path
+          report = json.loads(Path("artifacts/reports/final_report.json").read_text())
+          auc = report["statistical"]["roc_auc"]
+          ece = report["statistical"]["calibration_error"]
+          profit = report["business"]["profit_per_application"]
+          print(f"AUC={auc:.4f}  calibration_error={ece:.4f}  profit/app={profit:,.0f}")
+          failures = []
+          if auc < 0.68:
+              failures.append(f"AUC {auc:.4f} below the 0.68 floor")
+          if ece > 0.05:
+              failures.append(f"calibration error {ece:.4f} above the 0.05 ceiling")
+          if profit <= 0:
+              failures.append("the recommended policy does not make money")
+          if failures:
+              sys.exit("model quality gate failed: " + "; ".join(failures))
+          print("quality gate passed")
+          PY
+
+      - name: upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-reports
+          path: artifacts/reports/
+          retention-days: 14
+
+  # --------------------------------------------------------------------
+  docker:
+    name: build image
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: loanwise:${{ github.sha }}
+          build-args: TRAIN_AT_BUILD=1
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: smoke test the container
+        run: |
+          docker run -d --name loanwise -p 8000:8000 loanwise:${{ github.sha }}
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then break; fi
+            sleep 3
+          done
+          curl -fsS http://localhost:8000/health | tee /dev/stderr | grep -q '"status":"ok"'
+          curl -fsS -X POST http://localhost:8000/recommend \
+            -H 'Content-Type: application/json' \
+            -d '{"person_age":34,"person_income":900000,"employment_length":6,
+                 "loan_amount":650000,"credit_score":762,"monthly_debt":12000}' \
+            | tee /dev/stderr | grep -q '"decision"'
+          docker rm -f loanwise
+
+  # --------------------------------------------------------------------
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    needs: [test, docker]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      # Replace this step with whichever target you use. Render and Railway
+      # both redeploy from a webhook; a cloud registry push works the same way.
+      - name: trigger deploy
+        env:
+          DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$DEPLOY_HOOK" ]; then
+            echo "No deploy hook configured — skipping. Add RENDER_DEPLOY_HOOK"
+            echo "(or swap in your own provider) under repository secrets."
+            exit 0
+          fi
+          curl -fsS -X POST "$DEPLOY_HOOK"
+          echo "deploy triggered"
